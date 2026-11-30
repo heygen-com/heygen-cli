@@ -8,6 +8,7 @@ WORKFLOWS_DIR="$SCRIPTS_DIR/../workflows"
 # A clone whose origin has main at one commit and tags named "origin/main" and
 # "main" at a commit that main does not contain. Sets ON_MAIN and OFF_MAIN.
 clone_with_tags_named_like_main() {
+  [[ -n "$REAL_GIT" ]] || fail "no git found on the system default PATH"
   local g="$REAL_GIT" origin="$WORK/origin"
   "$g" init -q -b main "$origin"
   "$g" -C "$origin" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m one
@@ -21,6 +22,9 @@ clone_with_tags_named_like_main() {
   "$g" clone -q "$origin" "$WORK/clone"
 }
 
+# This one records how git resolves the two names. It does not read the workflow
+# files, so it passes whatever they say; the two tests below are the ones that
+# pin them.
 test_full_main_ref_is_the_branch_whatever_tags_exist() {
   clone_with_tags_named_like_main
   local g="$REAL_GIT"
@@ -45,6 +49,28 @@ test_release_workflows_name_main_by_its_full_ref() {
       fail "$file names main by a short ref: $line"
     done < <(grep -E '(^|[^/[:alnum:]_])origin/main' "$WORKFLOWS_DIR/$file" || true)
   done
+}
+
+# The lines of one job in a workflow file, from its key to the next job's key.
+job_block() {
+  awk -v job="$2" '
+    $0 ~ "^  " job ":" { inside = 1; next }
+    inside && /^  [^ #]/ { inside = 0 }
+    inside
+  ' "$1"
+}
+
+# The check's own commands, not only its step name: an earlier job runs the same
+# ancestry test, so the whole file would still match with this step emptied.
+test_stable_cdn_publish_runs_the_main_check_itself() {
+  local block
+  block="$(job_block "$WORKFLOWS_DIR/release-stable.yml" publish-cdn)"
+  [[ -n "$block" ]] || fail "release-stable.yml has no publish-cdn job"
+  grep -qF "git fetch --no-tags --depth=2147483647 origin '+refs/heads/main:refs/remotes/origin/main'" <<<"$block" \
+    || fail "publish-cdn does not fetch main into refs/remotes/origin/main at full depth"
+  # shellcheck disable=SC2016
+  grep -qF 'if ! git merge-base --is-ancestor "$COMMIT" refs/remotes/origin/main; then' <<<"$block" \
+    || fail "publish-cdn does not check the built commit against refs/remotes/origin/main"
 }
 
 test_stable_cdn_publish_checks_main_before_aws_credentials() {

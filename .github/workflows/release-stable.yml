@@ -232,7 +232,9 @@ jobs:
 
   # A separate job so that, once the GitHub release is public, a failed CDN
   # publish is retried with "Re-run failed jobs" rather than by deleting a
-  # release users can already see. It publishes only what the release job built:
+  # release users can already see. A re-run does not clear a refusal by the
+  # "on main" check below: that stays refused until the commit is on main again.
+  # It publishes only what the release job built:
   # the installer from its commit and the assets of the release it recorded,
   # never whatever the tag or a release of that name holds when this job runs.
   publish-cdn:
@@ -266,6 +268,9 @@ jobs:
 
       # This job publishes from the commit the release job reported, so it checks
       # for itself that the commit is on main, by the branch's full ref name.
+      # publish-release needs no such check: it has no checkout and no commit of
+      # its own, it only publishes the draft the release job recorded by ID.
+      # The fetch asks for full depth, which works on a shallow or a full checkout.
       - name: Check the built commit is on main
         shell: bash
         env:
@@ -273,7 +278,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          git fetch --no-tags --unshallow origin '+refs/heads/main:refs/remotes/origin/main'
+          git fetch --no-tags --depth=2147483647 origin '+refs/heads/main:refs/remotes/origin/main'
           if ! git merge-base --is-ancestor "$COMMIT" refs/remotes/origin/main; then
             echo "::error::the built commit ${COMMIT} is not on main"
             exit 1
