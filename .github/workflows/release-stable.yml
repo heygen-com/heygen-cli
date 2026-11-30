@@ -51,7 +51,8 @@ jobs:
             echo "commit must be a full 40-character SHA: $COMMIT" >&2
             exit 1
           fi
-          if ! git merge-base --is-ancestor "$COMMIT" origin/main; then
+          # The full ref name: a short "origin/main" can also name a tag.
+          if ! git merge-base --is-ancestor "$COMMIT" refs/remotes/origin/main; then
             echo "commit $COMMIT is not on main" >&2
             exit 1
           fi
@@ -260,6 +261,21 @@ jobs:
           tagged="$(git ls-remote origin "refs/tags/${TAG}^{}" | cut -f1)"
           if [[ "$tagged" != "$COMMIT" ]]; then
             echo "::error::${TAG} points at ${tagged:-nothing}, not the built commit ${COMMIT}"
+            exit 1
+          fi
+
+      # This job publishes from the commit the release job reported, so it checks
+      # for itself that the commit is on main, by the branch's full ref name.
+      - name: Check the built commit is on main
+        shell: bash
+        env:
+          COMMIT: ${{ needs.release.outputs.commit }}
+        run: |
+          set -euo pipefail
+
+          git fetch --no-tags --unshallow origin '+refs/heads/main:refs/remotes/origin/main'
+          if ! git merge-base --is-ancestor "$COMMIT" refs/remotes/origin/main; then
+            echo "::error::the built commit ${COMMIT} is not on main"
             exit 1
           fi
 
