@@ -49,7 +49,8 @@ jobs:
             echo "commit must be a full 40-character SHA: $COMMIT" >&2
             exit 1
           fi
-          if ! git merge-base --is-ancestor "$COMMIT" origin/main; then
+          # The full ref name: a short "origin/main" can also name a tag.
+          if ! git merge-base --is-ancestor "$COMMIT" refs/remotes/origin/main; then
             echo "commit $COMMIT is not on main" >&2
             exit 1
           fi

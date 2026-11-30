@@ -18,7 +18,7 @@ two disagree, RELEASE.md wins, and fix this file.
 Work from a fresh fetch, never from the local `main` checkout, which may be
 behind. Set `LAST_STABLE` and `RELEASE_COMMIT` exactly as RELEASE.md's pre-release
 checklist shows and keep them for the whole run: `RELEASE_COMMIT` is what every
-step checks and what stop 4 releases. If a merge at step 2 moves `origin/main`,
+step checks and what stop 4 releases. If a merge at step 2 moves the `main` branch,
 fetch, set `RELEASE_COMMIT` again, and redo from step 1.
 
 ## Stop points

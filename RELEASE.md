@@ -53,7 +53,7 @@ Every third-party GitHub Action and every tool these workflows download is fixed
 
 ```bash
 git fetch --tags origin
-gh workflow run dev-release.yml -f commit="$(git rev-parse origin/main)"
+gh workflow run dev-release.yml -f commit="$(git rev-parse refs/remotes/origin/main)"
 ```
 
 `commit` is optional here too, with the same meaning and limits as for stable releases.
@@ -71,10 +71,10 @@ Every step compares the commit you will release against the last stable tag, so 
 ```bash
 git fetch --tags origin
 LAST_STABLE=$(git tag --list 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1)
-RELEASE_COMMIT=$(git rev-parse origin/main)
+RELEASE_COMMIT=$(git rev-parse refs/remotes/origin/main)
 ```
 
-Keep both set for the rest of the checklist. `$LAST_STABLE` filters to release tags, so a run of `-dev.*` prereleases can't shadow the stable one. `$RELEASE_COMMIT` is the commit every step checks and the trigger releases; if a PR merges during the checklist, fetch, set it again, and redo the steps before that point.
+`refs/remotes/origin/main` is the branch's full name, so it always means the branch. Keep both set for the rest of the checklist. `$LAST_STABLE` filters to release tags, so a run of `-dev.*` prereleases can't shadow the stable one. `$RELEASE_COMMIT` is the commit every step checks and the trigger releases; if a PR merges during the checklist, fetch, set it again, and redo the steps before that point.
 
 1. **Review commits since last stable.** Check what's new and confirm nothing is half-finished:
    ```bash
@@ -93,7 +93,7 @@ Keep both set for the rest of the checklist. `$LAST_STABLE` filters to release t
    ```bash
    echo "$LAST_STABLE"
    ```
-7. **Generate changelog.** Run the `changelog-cli` skill with the version (`v0.x.y`). It reads `origin/main`, so first confirm `git rev-parse origin/main` still prints `$RELEASE_COMMIT`. Review the output and save it for the release notes. The skill reads `git log`, so it cannot see the step 4 findings — add those to the release notes yourself, at the top, under **Breaking changes** if any was breaking and **Deprecated** otherwise.
+7. **Generate changelog.** Run the `changelog-cli` skill with the version (`v0.x.y`). It reads `refs/remotes/origin/main`, so first confirm `git rev-parse refs/remotes/origin/main` still prints `$RELEASE_COMMIT`. Review the output and save it for the release notes. The skill reads `git log`, so it cannot see the step 4 findings — add those to the release notes yourself, at the top, under **Breaking changes** if any was breaking and **Deprecated** otherwise.
 
 ### Trigger the release
 

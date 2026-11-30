@@ -26,10 +26,10 @@ omitting the range:
 
 ```bash
 # If LAST_STABLE is set:
-git log "${LAST_STABLE}..origin/main" --oneline
+git log "${LAST_STABLE}..refs/remotes/origin/main" --oneline
 
 # If LAST_STABLE is empty (first release):
-git log origin/main --oneline
+git log refs/remotes/origin/main --oneline
 ```
 
 If a version argument was provided (e.g. `v0.0.6`), use it as
@@ -42,10 +42,10 @@ Use the same range logic from Step 1 (with or without `$LAST_STABLE`):
 
 ```bash
 # With a previous stable tag:
-git log "${LAST_STABLE}..origin/main" --format="### %h%n%s%n%n%b%n---"
+git log "${LAST_STABLE}..refs/remotes/origin/main" --format="### %h%n%s%n%n%b%n---"
 
 # First release (no stable tag):
-git log origin/main --format="### %h%n%s%n%n%b%n---"
+git log refs/remotes/origin/main --format="### %h%n%s%n%n%b%n---"
 ```
 
 Also read the PR descriptions for any merged PRs in the range to get richer
@@ -53,7 +53,7 @@ context on what changed and why:
 
 ```bash
 # Extract PR numbers from commit messages (works on both GNU and BSD grep)
-git log ${LAST_STABLE:+"${LAST_STABLE}.."}origin/main --oneline | grep -o '#[0-9]\+' | tr -d '#' | sort -u
+git log ${LAST_STABLE:+"${LAST_STABLE}.."}refs/remotes/origin/main --oneline | grep -o '#[0-9]\+' | tr -d '#' | sort -u
 ```
 
 For each PR number, read the PR body:
@@ -79,7 +79,7 @@ List a resync under Internal only when it changed nothing a user can type.
 The commit subject does not tell you which case you are in -- every resync reads
 `codegen: resync gen/ from EF <sha>`. Get the surface change from the resync PR's
 body, which lists new and changed commands, or from
-`scripts/release-surface.sh diff <last-stable> origin/main`.
+`scripts/release-surface.sh diff <last-stable> refs/remotes/origin/main`.
 
 ## Step 4: Format the output
 
