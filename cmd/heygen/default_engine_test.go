@@ -39,92 +39,16 @@ func videoCreateServer(t *testing.T, statuses ...int) (*httptest.Server, *[]map[
 	return server, &bodies
 }
 
-func engineType(body map[string]any) any {
-	engine, _ := body["engine"].(map[string]any)
-	return engine["type"]
-}
-
-func TestVideoCreateDefaultEngine(t *testing.T) {
-	cases := []struct {
-		name string
-		body string
-		want any // engine type on the wire; nil means no engine key
-	}{
-		{"avatar", `{"type":"avatar","avatar_id":"a","script":"Hi","voice_id":"v"}`, defaultAvatarEngine},
-		{"image", `{"type":"image","image":{"type":"url","url":"https://example.com/a.png"},"script":"Hi","voice_id":"v"}`, defaultAvatarEngine},
-		{"1080p", `{"type":"avatar","avatar_id":"a","script":"Hi","voice_id":"v","resolution":"1080p"}`, defaultAvatarEngine},
-		{"engine named", `{"type":"avatar","avatar_id":"a","script":"Hi","voice_id":"v","engine":{"type":"avatar_iv"}}`, "avatar_iv"},
-		{"720p", `{"type":"avatar","avatar_id":"a","script":"Hi","voice_id":"v","resolution":"720p"}`, nil},
-		{"4k", `{"type":"avatar","avatar_id":"a","script":"Hi","voice_id":"v","resolution":"4k"}`, nil},
-		{"expressiveness", `{"type":"image","image":{"type":"url","url":"https://example.com/a.png"},"script":"Hi","voice_id":"v","expressiveness":"high"}`, nil},
-		{"other type", `{"type":"studio","scenes":[]}`, nil},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			server, bodies := videoCreateServer(t, http.StatusOK)
-			result := runCommand(t, server.URL, "test-key", "video", "create", "-d", tc.body)
-			if result.ExitCode != 0 || result.Stderr != "" {
-				t.Fatalf("exit=%d stderr=%s", result.ExitCode, result.Stderr)
-			}
-			if len(*bodies) != 1 {
-				t.Fatalf("requests=%d", len(*bodies))
-			}
-			if got := engineType((*bodies)[0]); got != tc.want {
-				t.Fatalf("engine=%v want %v", got, tc.want)
-			}
-		})
-	}
-}
-
-func TestVideoCreateDefaultEngineRefusedSendsBodyAsWritten(t *testing.T) {
-	for _, status := range []int{http.StatusBadRequest, http.StatusPaymentRequired, http.StatusForbidden, http.StatusNotFound} {
-		server, bodies := videoCreateServer(t, status, http.StatusOK)
-		result := runCommand(t, server.URL, "test-key", "video", "create", "--idempotency-key", "k1",
-			"-d", `{"type":"avatar","avatar_id":"a","script":"Hi","voice_id":"v"}`)
-		wantWarning := "warning: " + defaultAvatarEngine + " is not available for this request; sent without a default engine\n"
-		if result.ExitCode != 0 || result.Stderr != wantWarning {
-			t.Fatalf("status %d: exit=%d stderr=%q", status, result.ExitCode, result.Stderr)
-		}
-		if len(*bodies) != 2 || engineType((*bodies)[0]) != defaultAvatarEngine {
-			t.Fatalf("status %d: requests=%v", status, *bodies)
-		}
-		if _, set := (*bodies)[1]["engine"]; set || (*bodies)[1]["avatar_id"] != "a" {
-			t.Fatalf("status %d: second request not as written: %v", status, (*bodies)[1])
-		}
-		if !strings.Contains(result.Stdout, `"video_id":"video-1"`) {
-			t.Fatalf("status %d: stdout=%s", status, result.Stdout)
-		}
-	}
-}
-
-// When both attempts are refused the caller sees the answer to the body they
-// wrote, not one about an engine they never asked for.
-func TestVideoCreateDefaultEngineBothRefused(t *testing.T) {
-	server, bodies := videoCreateServer(t, http.StatusBadRequest, http.StatusBadRequest)
+// The API owns the default engine for CLI requests, so `video create` adds no
+// engine and sends a refused request once: a resend would be refused the same way.
+func TestVideoCreateSendsBodyAsWrittenOnce(t *testing.T) {
+	server, bodies := videoCreateServer(t, http.StatusBadRequest)
 	result := runCommand(t, server.URL, "test-key", "video", "create", "-d", `{"type":"avatar","avatar_id":"a","script":"Hi","voice_id":"v"}`)
-	if result.ExitCode == 0 || len(*bodies) != 2 || !strings.Contains(result.Stderr, "resolution_not_allowed") {
+	if result.ExitCode == 0 || len(*bodies) != 1 || !strings.Contains(result.Stderr, "resolution_not_allowed") {
 		t.Fatalf("exit=%d requests=%d stderr=%s", result.ExitCode, len(*bodies), result.Stderr)
 	}
-}
-
-func TestVideoCreateNoSecondAttempt(t *testing.T) {
-	cases := []struct {
-		name   string
-		status int
-		body   string
-	}{
-		{"server error", http.StatusInternalServerError, `{"type":"avatar","avatar_id":"a","script":"Hi","voice_id":"v"}`},
-		{"unauthorized", http.StatusUnauthorized, `{"type":"avatar","avatar_id":"a","script":"Hi","voice_id":"v"}`},
-		{"engine named", http.StatusBadRequest, `{"type":"avatar","avatar_id":"a","script":"Hi","voice_id":"v","engine":{"type":"heygen-avatar-6-turbo"}}`},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			server, bodies := videoCreateServer(t, tc.status)
-			result := runCommand(t, server.URL, "test-key", "video", "create", "-d", tc.body)
-			if result.ExitCode == 0 || len(*bodies) != 1 {
-				t.Fatalf("exit=%d requests=%d", result.ExitCode, len(*bodies))
-			}
-		})
+	if _, set := (*bodies)[0]["engine"]; set {
+		t.Fatalf("engine added to the request: %v", (*bodies)[0])
 	}
 }
 
@@ -167,9 +91,8 @@ func TestVideoCreateHelpStatesDefaultEngine(t *testing.T) {
 		t.Fatalf("exit code = %d, stderr = %s", help.ExitCode, help.Stderr)
 	}
 	for _, want := range []string{
-		"CLI default (replaces the API default above): when the request names no `engine`, the CLI sends `heygen-avatar-6-turbo`",
-		"`expressiveness`, or a `resolution` other than 1080p",
-		"resends the request as written",
+		"CLI default (replaces the API default above): when an `avatar` or `image` request names no `engine`, the API renders it on `heygen-avatar-6-turbo`",
+		"Set `engine` to choose another",
 	} {
 		if !strings.Contains(help.Stdout, want) {
 			t.Errorf("help is missing %q:\n%s", want, help.Stdout)
