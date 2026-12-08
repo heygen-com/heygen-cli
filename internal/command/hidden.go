@@ -15,7 +15,9 @@ import "strings"
 // under development pre-launch; for a permanent hidden posture, plumb an `x-cli-hidden` extension
 // from the OpenAPI spec so the spec stays the source of truth.
 var hiddenEndpoints = map[string]bool{
-	"GET /v3/assets/search": true, // asset search — pre-launch, not yet announced
+	"GET /v3/assets/search":               true, // asset search — pre-launch, not yet announced
+	"POST /v3/assets/deep-search":         true, // deep search — pre-launch, not yet announced
+	"GET /v3/assets/deep-search/{job_id}": true, // deep search — pre-launch, not yet announced
 }
 
 // IsHidden reports whether the command for this spec should be omitted from help listings and
