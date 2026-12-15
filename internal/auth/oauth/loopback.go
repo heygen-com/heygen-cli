@@ -83,6 +83,11 @@ type LoopbackServer struct {
 	done      chan struct{}
 	deliverMu sync.Mutex
 	delivered bool
+
+	// selfUID and peerUID feed callerAllowed. They are read once at start
+	// so a running server never sees them change.
+	selfUID int
+	peerUID func(remoteAddr string, listenPort int) (uint32, bool)
 }
 
 // StartLoopbackServer binds 127.0.0.1:0, serves redirectPath on a single
@@ -137,6 +142,8 @@ func startLoopbackServer(
 		ExpectedState: expectedState,
 		results:       results,
 		done:          make(chan struct{}),
+		selfUID:       loopbackSelfUID(),
+		peerUID:       loopbackPeerUID,
 	}
 
 	mux := http.NewServeMux()
@@ -249,6 +256,14 @@ func (lb *LoopbackServer) handleCallback(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	// A caller with the right state that another user's connection carries
+	// is refused the same way: it ends nothing. This runs after the state
+	// check so only a request that already passed it costs a lookup.
+	if !lb.callerAllowed(r.RemoteAddr) {
+		writeErrorPage(w, http.StatusForbidden, "forbidden", "This request came from a different user on this machine than the one running the CLI. The sign-in is still waiting. Use a browser running as the same user, or run `heygen auth login --device`.")
+		return
+	}
+
 	if oauthErr := q.Get("error"); oauthErr != "" {
 		desc := q.Get("error_description")
 		writeErrorPage(w, http.StatusBadRequest, oauthErr, desc)
@@ -276,6 +291,21 @@ func (lb *LoopbackServer) handleCallback(w http.ResponseWriter, r *http.Request)
 	writeSuccessPage(w)
 	lb.deliver(LoopbackResult{Code: code, State: state, RedirectURI: lb.RedirectURI})
 	go lb.shutdown()
+}
+
+// callerAllowed reports whether the connection may complete the login. It
+// says no only when the owner of the caller's connection was read and is a
+// different user. It says yes when the owner cannot be read, so a platform
+// or sandbox without that information behaves as before; when the owner is
+// root, because localhost relays (containers, WSL) connect as root on the
+// browser's behalf; and when this process itself runs as root, where the
+// browser normally belongs to another user.
+func (lb *LoopbackServer) callerAllowed(remoteAddr string) bool {
+	if lb.selfUID <= 0 { // root, or a platform without user ids (-1)
+		return true
+	}
+	uid, ok := lb.peerUID(remoteAddr, lb.Port)
+	return !ok || uid == 0 || uid == uint32(lb.selfUID)
 }
 
 func writeSuccessPage(w http.ResponseWriter) {
