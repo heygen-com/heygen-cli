@@ -86,3 +86,16 @@ func TestTerminalTextKeepsPlainTextTabsAndNewlines(t *testing.T) {
 		}
 	}
 }
+
+func TestTerminalLine_KeepsTheValueOnOneLine(t *testing.T) {
+	var hostile string
+	if err := json.Unmarshal([]byte(`"`+hostileJSON+`\n\tnext"`), &hostile); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := TerminalLine(hostile), `a\x1b]0;title\x07b\x9b31mc\x7fd\x0a\x09next`; got != want {
+		t.Fatalf("TerminalLine = %q, want %q", got, want)
+	}
+	if got := TerminalLine("Jane Doé <jane@example.com>"); got != "Jane Doé <jane@example.com>" {
+		t.Fatalf("plain text changed: %q", got)
+	}
+}
