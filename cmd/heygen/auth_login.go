@@ -15,6 +15,7 @@ import (
 	"github.com/heygen-com/heygen-cli/internal/auth"
 	"github.com/heygen-com/heygen-cli/internal/auth/oauth"
 	clierrors "github.com/heygen-com/heygen-cli/internal/errors"
+	"github.com/heygen-com/heygen-cli/internal/output"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 )
@@ -447,9 +448,7 @@ func runAPIKeyLogin(cmd *cobra.Command, ctx *cmdContext) (err error) {
 	if err != nil {
 		return clierrors.New(fmt.Sprintf("failed to encode response: %v", err))
 	}
-	if display := userInfo.DisplayName(); display != "" {
-		fmt.Fprintf(cmd.ErrOrStderr(), "Logged in as %s\n", display)
-	}
+	printLoggedInAs(cmd.ErrOrStderr(), userInfo.DisplayName())
 	// Only report the login as completed once the response has actually
 	// been written out successfully: if the formatter fails (e.g. a
 	// broken pipe on stdout), the command still exits non-zero and the
@@ -608,8 +607,8 @@ func runDeviceLogin(cmd *cobra.Command, ctx *cmdContext, cfg deviceLoginConfig) 
 		return clierrors.New(fmt.Sprintf("device login could not start: %v", err))
 	}
 
-	fmt.Fprintf(cmd.ErrOrStderr(), "Open %s\n", authorization.VerificationURI)
-	fmt.Fprintf(cmd.ErrOrStderr(), "Enter code: %s\n", authorization.UserCode)
+	fmt.Fprintf(cmd.ErrOrStderr(), "Open %s\n", output.TerminalLine(authorization.VerificationURI))
+	fmt.Fprintf(cmd.ErrOrStderr(), "Enter code: %s\n", output.TerminalLine(authorization.UserCode))
 	fmt.Fprintln(cmd.ErrOrStderr(), "Waiting for approval…")
 
 	tok, err := oc.PollDeviceToken(
@@ -684,9 +683,7 @@ func runDeviceLogin(cmd *cobra.Command, ctx *cmdContext, cfg deviceLoginConfig) 
 	if err != nil {
 		return clierrors.New(fmt.Sprintf("failed to encode response: %v", err))
 	}
-	if display := userInfo.DisplayName(); display != "" {
-		fmt.Fprintf(cmd.ErrOrStderr(), "Logged in as %s\n", display)
-	} else {
+	if !printLoggedInAs(cmd.ErrOrStderr(), userInfo.DisplayName()) {
 		fmt.Fprintln(cmd.ErrOrStderr(), "Logged in.")
 	}
 	if err = ctx.formatter.Data(data, "", nil); err != nil {
@@ -939,9 +936,7 @@ func runOAuthLogin(cmd *cobra.Command, ctx *cmdContext, cfg oauthLoginConfig) (e
 	if err != nil {
 		return clierrors.New(fmt.Sprintf("failed to encode response: %v", err))
 	}
-	if display := userInfo.DisplayName(); display != "" {
-		fmt.Fprintf(cmd.ErrOrStderr(), "Logged in as %s\n", display)
-	} else {
+	if !printLoggedInAs(cmd.ErrOrStderr(), userInfo.DisplayName()) {
 		fmt.Fprintln(cmd.ErrOrStderr(), "Logged in.")
 	}
 	// Only report the login as completed once the response has actually
@@ -1114,4 +1109,14 @@ func readAPIKey(in io.Reader, errOut io.Writer) (string, error) {
 		return "", clierrors.New(fmt.Sprintf("failed to read stdin: %v", err))
 	}
 	return strings.TrimSpace(string(data)), nil
+}
+
+// printLoggedInAs writes the "Logged in as" line for a display name from the API, with control characters shown as
+// text so the name stays on its own line. It reports false, and writes nothing, when there is no name to show.
+func printLoggedInAs(w io.Writer, display string) bool {
+	if display == "" {
+		return false
+	}
+	fmt.Fprintf(w, "Logged in as %s\n", output.TerminalLine(display))
+	return true
 }
