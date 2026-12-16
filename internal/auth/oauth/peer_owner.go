@@ -13,7 +13,7 @@ import (
 
 // procNetMaxBytes bounds how much of one socket table is scanned, so a
 // lookup cannot hold the callback up on a machine with a huge table. A
-// connection listed past this point reads as owner unknown.
+// connection listed past this point reads as not open.
 const procNetMaxBytes = 8 << 20
 
 // procNetTCPFiles are the kernel's socket tables. A connection to
@@ -28,45 +28,80 @@ var (
 
 var loopbackV4 = [4]byte{127, 0, 0, 1}
 
+// peerStatus says how much the socket table told about the caller's
+// connection.
+type peerStatus int
+
+const (
+	// peerUnreadable: there is no socket table to read here.
+	peerUnreadable peerStatus = iota
+	// peerNotOpen: a table was read and does not show the caller's
+	// connection as open.
+	peerNotOpen
+	// peerOpen: the caller's connection is open and its owner was read.
+	peerOpen
+)
+
 // procPeerUID reports which user owns the local connection from remoteAddr
-// to the listener on 127.0.0.1:listenPort. ok is false whenever that cannot
-// be read: off Linux, when the table is missing or unreadable, or when no
-// row for the connection is found within the scan limit.
-func procPeerUID(remoteAddr string, listenPort int) (uid uint32, ok bool) {
+// to the listener on 127.0.0.1:listenPort. The uid is meaningful only with
+// peerOpen. Off Linux the answer is always peerUnreadable.
+func procPeerUID(remoteAddr string, listenPort int) (uint32, peerStatus) {
 	if runtime.GOOS != "linux" {
-		return 0, false
+		return 0, peerUnreadable
 	}
 	return lookupPeerUID(remoteAddr, listenPort)
 }
 
-func lookupPeerUID(remoteAddr string, listenPort int) (uint32, bool) {
+// lookupPeerUID answers peerUnreadable only when no table could be opened.
+// Once one was, anything short of an open row for the caller is
+// peerNotOpen: no row, a row past the scan limit, or a remote address that
+// cannot belong to this listener.
+func lookupPeerUID(remoteAddr string, listenPort int) (uint32, peerStatus) {
 	peer, err := netip.ParseAddrPort(remoteAddr)
 	if err != nil || peer.Port() == 0 || !peer.Addr().Unmap().Is4() {
-		return 0, false
+		return 0, peerNotOpen
 	}
+	status := peerUnreadable
 	for _, name := range procNetTCPFiles {
 		f, err := os.Open(name)
 		if err != nil {
 			continue
 		}
+		status = peerNotOpen
 		uid, ok := findSocketUID(io.LimitReader(f, procNetMaxBytes), peer.Addr().Unmap().As4(), int(peer.Port()), listenPort)
 		_ = f.Close()
 		if ok {
-			return uid, true
+			return uid, peerOpen
 		}
 	}
-	return 0, false
+	return 0, status
 }
+
+// procTCPEstablished is the state column of a connection that is open in
+// both directions.
+const procTCPEstablished = 1
 
 // findSocketUID scans a /proc/net/tcp or /proc/net/tcp6 table for the
 // caller's end of the connection: local side at peerIP:peerPort, remote
-// side at 127.0.0.1:listenPort. The owner is the eighth column; the ninth
-// must be present, which shows the read limit did not cut the owner short.
+// side at 127.0.0.1:listenPort. Only a row for an open connection that a
+// process still holds counts: state established (fourth column) and an
+// inode (tenth column) that is not 0. The kernel also lists a connection
+// its caller has closed, with owner 0 and inode 0, and such a row names
+// nobody. The owner is the eighth column; the eleventh must be present,
+// which shows the read limit did not cut the inode short.
 func findSocketUID(table io.Reader, peerIP [4]byte, peerPort, listenPort int) (uint32, bool) {
 	rows := bufio.NewScanner(table)
 	for rows.Scan() {
 		fields := strings.Fields(rows.Text())
-		if len(fields) < 9 || !isEndpoint(fields[1], peerIP, peerPort) || !isEndpoint(fields[2], loopbackV4, listenPort) {
+		if len(fields) < 11 || !isEndpoint(fields[1], peerIP, peerPort) || !isEndpoint(fields[2], loopbackV4, listenPort) {
+			continue
+		}
+		state, err := strconv.ParseUint(fields[3], 16, 8)
+		if err != nil || state != procTCPEstablished {
+			continue
+		}
+		inode, err := strconv.ParseUint(fields[9], 10, 64)
+		if err != nil || inode == 0 {
 			continue
 		}
 		uid, err := strconv.ParseUint(fields[7], 10, 32)

@@ -87,7 +87,7 @@ type LoopbackServer struct {
 	// selfUID and peerUID feed callerAllowed. They are read once at start
 	// so a running server never sees them change.
 	selfUID int
-	peerUID func(remoteAddr string, listenPort int) (uint32, bool)
+	peerUID func(remoteAddr string, listenPort int) (uint32, peerStatus)
 }
 
 // StartLoopbackServer binds 127.0.0.1:0, serves redirectPath on a single
@@ -256,11 +256,12 @@ func (lb *LoopbackServer) handleCallback(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	// A caller with the right state that another user's connection carries
-	// is refused the same way: it ends nothing. This runs after the state
-	// check so only a request that already passed it costs a lookup.
+	// A caller with the right state whose connection is another user's, or
+	// is not shown as open, is refused the same way: it ends nothing. This
+	// runs after the state check so only a request that already passed it
+	// costs a lookup.
 	if !lb.callerAllowed(r.RemoteAddr) {
-		writeErrorPage(w, http.StatusForbidden, "forbidden", "This request came from a different user on this machine than the one running the CLI. The sign-in is still waiting. Use a browser running as the same user, or run `heygen auth login --device`.")
+		writeErrorPage(w, http.StatusForbidden, "forbidden", "This request could not be matched to the user running the CLI on this machine. The sign-in is still waiting. Use a browser running as the same user, or run `heygen auth login --device`.")
 		return
 	}
 
@@ -293,19 +294,29 @@ func (lb *LoopbackServer) handleCallback(w http.ResponseWriter, r *http.Request)
 	go lb.shutdown()
 }
 
-// callerAllowed reports whether the connection may complete the login. It
-// says no only when the owner of the caller's connection was read and is a
-// different user. It says yes when the owner cannot be read, so a platform
-// or sandbox without that information behaves as before; when the owner is
-// root, because localhost relays (containers, WSL) connect as root on the
-// browser's behalf; and when this process itself runs as root, where the
-// browser normally belongs to another user.
+// callerAllowed reports whether the connection may complete the login.
+// Where the socket table can be read, it says yes only while the table
+// shows the caller's connection open and owned by this user, or by root,
+// because localhost relays (containers, WSL) connect as root on the
+// browser's behalf. A connection the table does not show as open says
+// nothing about who sent the request, so it is refused like another
+// user's. It says yes without a lookup result where there is no table to
+// read, so a platform or sandbox without that information behaves as
+// before, and when this process itself runs as root, where the browser
+// normally belongs to another user.
 func (lb *LoopbackServer) callerAllowed(remoteAddr string) bool {
 	if lb.selfUID <= 0 { // root, or a platform without user ids (-1)
 		return true
 	}
-	uid, ok := lb.peerUID(remoteAddr, lb.Port)
-	return !ok || uid == 0 || uid == uint32(lb.selfUID)
+	uid, status := lb.peerUID(remoteAddr, lb.Port)
+	switch status {
+	case peerOpen:
+		return uid == 0 || uid == uint32(lb.selfUID)
+	case peerUnreadable:
+		return true
+	default:
+		return false
+	}
 }
 
 func writeSuccessPage(w http.ResponseWriter) {

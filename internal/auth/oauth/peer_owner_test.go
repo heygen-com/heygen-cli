@@ -15,7 +15,7 @@ import (
 )
 
 // stubCallerCheck replaces the two lookups the callback uses to compare the caller's user with its own, for one test.
-func stubCallerCheck(t *testing.T, self int, peer func(remoteAddr string, listenPort int) (uint32, bool)) {
+func stubCallerCheck(t *testing.T, self int, peer func(remoteAddr string, listenPort int) (uint32, peerStatus)) {
 	t.Helper()
 	oldSelf, oldPeer := loopbackSelfUID, loopbackPeerUID
 	loopbackSelfUID = func() int { return self }
@@ -41,9 +41,9 @@ func TestStartLoopbackServer_OtherUserCallerLeavesLoginWaiting(t *testing.T) {
 	var peer atomic.Uint32
 	peer.Store(2002)
 	var askedPort atomic.Int64
-	stubCallerCheck(t, 1001, func(_ string, listenPort int) (uint32, bool) {
+	stubCallerCheck(t, 1001, func(_ string, listenPort int) (uint32, peerStatus) {
 		askedPort.Store(int64(listenPort))
-		return peer.Load(), true
+		return peer.Load(), peerOpen
 	})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -94,28 +94,84 @@ func TestStartLoopbackServer_OtherUserCallerLeavesLoginWaiting(t *testing.T) {
 	}
 }
 
-// The check refuses only on an owner that was read and differs. Every other case is accepted as before.
+// With a socket table to read, the callback counts only while the table shows the caller's connection open. A
+// caller whose connection is closed, closing or not listed gets a 403 page and ends nothing, whatever it sends
+// and however often, and the browser's own callback still completes the login afterwards.
+func TestStartLoopbackServer_CallerNotShownOpenLeavesLoginWaiting(t *testing.T) {
+	var status atomic.Int64
+	status.Store(int64(peerNotOpen))
+	var uid atomic.Uint32
+	stubCallerCheck(t, 1001, func(string, int) (uint32, peerStatus) {
+		return uid.Load(), peerStatus(status.Load())
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	lb, results, stop, err := StartLoopbackServer(ctx, "/oauth/callback", "the-state")
+	if err != nil {
+		t.Fatalf("StartLoopbackServer: %v", err)
+	}
+	defer stop()
+
+	// The number that comes with "not open" means nothing: the user's own id and 0 are refused like any other.
+	for _, n := range []uint32{1001, 0, 2002, 1001, 0} {
+		uid.Store(n)
+		if status, body := getCallback(t, lb, "a-code"); status != http.StatusForbidden || !strings.Contains(body, "still waiting") {
+			t.Errorf("uid %d: status = %d, want 403 with the still-waiting page (body=%s)", n, status, body)
+		}
+		resp, err := http.Get(lb.RedirectURI + "?error=access_denied&state=the-state") //nolint:noctx // test client
+		if err != nil {
+			t.Fatalf("GET callback: %v", err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Errorf("uid %d: error callback status = %d, want 403", n, resp.StatusCode)
+		}
+	}
+	select {
+	case r := <-results:
+		t.Fatalf("refused callbacks must not deliver a result, got %+v", r)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	uid.Store(1001)
+	status.Store(int64(peerOpen))
+	if status, body := getCallback(t, lb, "own-code"); status != http.StatusOK {
+		t.Fatalf("own callback after refused ones: status = %d, body=%s", status, body)
+	}
+	select {
+	case r := <-results:
+		if r.Err != nil || r.Code != "own-code" {
+			t.Errorf("result = %+v, want Code own-code", r)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for result")
+	}
+}
+
+// The check accepts an open connection owned by the same user or by root, and everything on a machine with no
+// socket table to read, as before.
 func TestStartLoopbackServer_CallerCheckAccepts(t *testing.T) {
 	cases := []struct {
 		name    string
 		self    int
 		peer    uint32
-		peerOK  bool
+		status  peerStatus
 		wantAsk bool
 	}{
-		{"same user", 1001, 1001, true, true},
-		{"owner cannot be read", 1001, 0, false, true},
-		{"unreadable owner ignores the returned number", 1001, 2002, false, true},
-		{"connection owned by root, such as a localhost relay", 1001, 0, true, true},
-		{"CLI running as root skips the check", 0, 2002, true, false},
-		{"platform without user ids skips the check", -1, 2002, true, false},
+		{"same user", 1001, 1001, peerOpen, true},
+		{"no socket table to read", 1001, 0, peerUnreadable, true},
+		{"no socket table ignores the returned number", 1001, 2002, peerUnreadable, true},
+		{"open connection owned by root, such as a localhost relay", 1001, 0, peerOpen, true},
+		{"CLI running as root skips the check", 0, 2002, peerOpen, false},
+		{"platform without user ids skips the check", -1, 2002, peerOpen, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var asked atomic.Bool
-			stubCallerCheck(t, tc.self, func(string, int) (uint32, bool) {
+			stubCallerCheck(t, tc.self, func(string, int) (uint32, peerStatus) {
 				asked.Store(true)
-				return tc.peer, tc.peerOK
+				return tc.peer, tc.status
 			})
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
@@ -146,7 +202,12 @@ func TestStartLoopbackServer_CallerCheckAccepts(t *testing.T) {
 const procTCPHeader = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
 
 func procTCPRow(local, remote, uid string) string {
-	return "   0: " + local + " " + remote + " 01 00000000:00000000 00:00000000 00000000  " + uid + "        0 4242 1 0000000000000000 20 4 30 10 -1\n"
+	return procTCPRowIn(local, remote, "01", uid, "4242")
+}
+
+// procTCPRowIn is a row in the given connection state (01 is an open connection) with the given inode column.
+func procTCPRowIn(local, remote, state, uid, inode string) string {
+	return "   0: " + local + " " + remote + " " + state + " 00000000:00000000 00:00000000 00000000  " + uid + "        0 " + inode + " 1 0000000000000000 20 4 30 10 -1\n"
 }
 
 func TestFindSocketUID(t *testing.T) {
@@ -191,6 +252,29 @@ func TestFindSocketUID(t *testing.T) {
 		{"row cut inside the uid column", lo, procTCPHeader + "   0: 0100007F:9C40 0100007F:1F90 01 00000000:00000000 00:00000000 00000000  10", 0, false},
 		{"uid that is not a number", lo, procTCPHeader + row("0100007F:9C40", "0100007F:1F90", "abc"), 0, false},
 		{"uid too large for a user id", lo, procTCPHeader + row("0100007F:9C40", "0100007F:1F90", "4294967296"), 0, false},
+		// Once a caller closes its end the kernel keeps the row for a while with owner 0 and inode 0.
+		{"closed by the caller, first half", lo, procTCPHeader + procTCPRowIn("0100007F:9C40", "0100007F:1F90", "04", "0", "0"), 0, false},
+		{"closed by the caller, second half", lo, procTCPHeader + procTCPRowIn("0100007F:9C40", "0100007F:1F90", "05", "0", "0"), 0, false},
+		{"both ends closing", lo, procTCPHeader + procTCPRowIn("0100007F:9C40", "0100007F:1F90", "0B", "0", "0"), 0, false},
+		{"last acknowledgement pending", lo, procTCPHeader + procTCPRowIn("0100007F:9C40", "0100007F:1F90", "09", "0", "0"), 0, false},
+		{
+			"short row of a connection that has ended", lo,
+			procTCPHeader + "   0: 0100007F:9C40 0100007F:1F90 06 00000000:00000000 03:00000BB8 00000000     0        0 0 3 0000000000000000\n",
+			0, false,
+		},
+		{"open state but no inode", lo, procTCPHeader + procTCPRowIn("0100007F:9C40", "0100007F:1F90", "01", "0", "0"), 0, false},
+		{"open state, own user, but no inode", lo, procTCPHeader + procTCPRowIn("0100007F:9C40", "0100007F:1F90", "01", "1000", "0"), 0, false},
+		{"half closed with its owner still listed", lo, procTCPHeader + procTCPRowIn("0100007F:9C40", "0100007F:1F90", "04", "1000", "4242"), 0, false},
+		{"still connecting", lo, procTCPHeader + procTCPRowIn("0100007F:9C40", "0100007F:1F90", "02", "1000", "4242"), 0, false},
+		{"state that is not a number", lo, procTCPHeader + procTCPRowIn("0100007F:9C40", "0100007F:1F90", "zz", "1000", "4242"), 0, false},
+		{"inode that is not a number", lo, procTCPHeader + procTCPRowIn("0100007F:9C40", "0100007F:1F90", "01", "1000", "x"), 0, false},
+		{"row cut inside the inode column", lo, procTCPHeader + "   0: 0100007F:9C40 0100007F:1F90 01 00000000:00000000 00:00000000 00000000  1000        0 42", 0, false},
+		{
+			"an ended row before the open one for the same caller",
+			lo,
+			procTCPHeader + procTCPRowIn("0100007F:9C40", "0100007F:1F90", "06", "0", "0") + row("0100007F:9C40", "0100007F:1F90", "1000"),
+			1000, true,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -214,29 +298,38 @@ func TestLookupPeerUID_Tables(t *testing.T) {
 	match := procTCPRow("0100007F:9C40", "0100007F:1F90", "1000")
 	other := procTCPRow("0100007F:9C41", "0100007F:1F90", "8")
 	small := write("small", procTCPHeader+other+match)
-	// The caller's row sits past the scan limit: the owner reads as unknown.
+	without := write("without", procTCPHeader+other)
+	// The caller's row sits past the scan limit: a table that large never shows the connection as open.
 	past := write("past", procTCPHeader+strings.Repeat(other, procNetMaxBytes/len(other)+1)+match)
 	old := procNetTCPFiles
 	t.Cleanup(func() { procNetTCPFiles = old })
 
 	procNetTCPFiles = []string{past}
-	if uid, ok := lookupPeerUID("127.0.0.1:40000", 8080); ok {
-		t.Errorf("row past the scan limit: got (%d, true), want unknown", uid)
+	if uid, status := lookupPeerUID("127.0.0.1:40000", 8080); status != peerNotOpen {
+		t.Errorf("row past the scan limit: got (%d, %v), want not open", uid, status)
 	}
-	procNetTCPFiles = []string{dir + "/missing"}
-	if uid, ok := lookupPeerUID("127.0.0.1:40000", 8080); ok {
-		t.Errorf("missing table: got (%d, true), want unknown", uid)
+	procNetTCPFiles = []string{dir + "/missing", dir + "/missing-too"}
+	if uid, status := lookupPeerUID("127.0.0.1:40000", 8080); status != peerUnreadable {
+		t.Errorf("no table: got (%d, %v), want unreadable", uid, status)
+	}
+	procNetTCPFiles = []string{dir + "/missing", without}
+	if uid, status := lookupPeerUID("127.0.0.1:40000", 8080); status != peerNotOpen {
+		t.Errorf("one table, caller not listed: got (%d, %v), want not open", uid, status)
+	}
+	procNetTCPFiles = []string{without, without}
+	if uid, status := lookupPeerUID("127.0.0.1:40000", 8080); status != peerNotOpen {
+		t.Errorf("caller not listed: got (%d, %v), want not open", uid, status)
 	}
 	procNetTCPFiles = []string{dir + "/missing", small}
-	if uid, ok := lookupPeerUID("127.0.0.1:40000", 8080); !ok || uid != 1000 {
-		t.Errorf("second table: got (%d, %v), want (1000, true)", uid, ok)
+	if uid, status := lookupPeerUID("127.0.0.1:40000", 8080); status != peerOpen || uid != 1000 {
+		t.Errorf("second table: got (%d, %v), want (1000, open)", uid, status)
 	}
-	if uid, ok := lookupPeerUID("[::ffff:127.0.0.1]:40000", 8080); !ok || uid != 1000 {
-		t.Errorf("IPv4-mapped remote address: got (%d, %v), want (1000, true)", uid, ok)
+	if uid, status := lookupPeerUID("[::ffff:127.0.0.1]:40000", 8080); status != peerOpen || uid != 1000 {
+		t.Errorf("IPv4-mapped remote address: got (%d, %v), want (1000, open)", uid, status)
 	}
 	for _, addr := range []string{"", "127.0.0.1", "127.0.0.1:http", "127.0.0.1:0", "127.0.0.1:70000", "[::1]:40000"} {
-		if uid, ok := lookupPeerUID(addr, 8080); ok {
-			t.Errorf("remote address %q: got (%d, true), want unknown", addr, uid)
+		if uid, status := lookupPeerUID(addr, 8080); status != peerNotOpen {
+			t.Errorf("remote address %q: got (%d, %v), want not open", addr, uid, status)
 		}
 	}
 }
@@ -245,8 +338,8 @@ func TestLookupPeerUID_Tables(t *testing.T) {
 // whichever local address the connection was bound to.
 func TestProcPeerUID_OwnConnection(t *testing.T) {
 	if runtime.GOOS != "linux" {
-		if uid, ok := procPeerUID("127.0.0.1:40000", 8080); ok {
-			t.Errorf("got (%d, true) on %s, want unknown", uid, runtime.GOOS)
+		if uid, status := procPeerUID("127.0.0.1:40000", 8080); status != peerUnreadable {
+			t.Errorf("got (%d, %v) on %s, want unreadable", uid, status, runtime.GOOS)
 		}
 		return
 	}
@@ -255,8 +348,11 @@ func TestProcPeerUID_OwnConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = ln.Close() }()
-	if _, ok := procPeerUID("127.0.0.1:1", ln.Addr().(*net.TCPAddr).Port); ok {
-		t.Fatal("found an owner for a connection that does not exist")
+	port := ln.Addr().(*net.TCPAddr).Port
+	if _, status := procPeerUID("127.0.0.1:1", port); status == peerUnreadable {
+		t.Skip("socket table is not readable here")
+	} else if status != peerNotOpen {
+		t.Fatal("a connection that does not exist reads as open")
 	}
 	for _, source := range []string{"127.0.0.1", "127.0.0.2"} {
 		dialer := net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP(source)}}
@@ -264,13 +360,19 @@ func TestProcPeerUID_OwnConnection(t *testing.T) {
 		if err != nil {
 			t.Fatalf("dial from %s: %v", source, err)
 		}
-		uid, ok := procPeerUID(conn.LocalAddr().String(), ln.Addr().(*net.TCPAddr).Port)
-		_ = conn.Close()
-		if !ok {
-			t.Skip("socket table is not readable here")
+		addr := conn.LocalAddr().String()
+		uid, status := procPeerUID(addr, port)
+		if status != peerOpen || uid != uint32(os.Getuid()) {
+			t.Errorf("from %s: got (%d, %v), want (%d, open)", source, uid, status, os.Getuid())
 		}
-		if uid != uint32(os.Getuid()) {
-			t.Errorf("from %s: uid = %d, want %d", source, uid, os.Getuid())
+		// Once the caller has closed its end, the same connection no longer reads as open, whatever the
+		// kernel still lists for it.
+		_ = conn.Close()
+		for i := 0; i < 20; i++ {
+			if uid, status := procPeerUID(addr, port); status != peerNotOpen {
+				t.Fatalf("from %s after close: got (%d, %v), want not open", source, uid, status)
+			}
+			time.Sleep(5 * time.Millisecond)
 		}
 	}
 }
