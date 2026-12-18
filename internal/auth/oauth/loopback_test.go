@@ -378,9 +378,8 @@ func listenAddr(lb *LoopbackServer) string {
 	return addr[:strings.IndexByte(addr, '/')]
 }
 
-// The listener serves a fixed number of connections at a time. While that many are open and silent, the next
-// caller waits; it is served as soon as one of them closes.
-func TestStartLoopbackServer_ServesFewConnectionsAtOnce(t *testing.T) {
+// Connections that are open and send nothing do not keep the callback waiting.
+func TestStartLoopbackServer_SilentConnectionsDoNotDelayCallback(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	lb, results, stop, err := StartLoopbackServer(ctx, "/oauth/callback", "the-state")
@@ -389,13 +388,14 @@ func TestStartLoopbackServer_ServesFewConnectionsAtOnce(t *testing.T) {
 	}
 	defer stop()
 
-	held := make([]net.Conn, 0, maxLoopbackConns)
+	const silent = 32
+	held := make([]net.Conn, 0, silent)
 	defer func() {
 		for _, conn := range held {
 			_ = conn.Close()
 		}
 	}()
-	for i := 0; i < maxLoopbackConns; i++ {
+	for i := 0; i < silent; i++ {
 		conn, err := net.Dial("tcp", listenAddr(lb)) //nolint:noctx // test client
 		if err != nil {
 			t.Fatalf("dial %d: %v", i, err)
@@ -417,18 +417,11 @@ func TestStartLoopbackServer_ServesFewConnectionsAtOnce(t *testing.T) {
 
 	select {
 	case status := <-served:
-		t.Fatalf("callback answered with %d while %d connections were open", status, maxLoopbackConns)
-	case <-time.After(300 * time.Millisecond):
-	}
-
-	_ = held[0].Close()
-	select {
-	case status := <-served:
 		if status != http.StatusOK {
 			t.Fatalf("status = %d, want 200", status)
 		}
 	case <-time.After(3 * time.Second):
-		t.Fatal("callback still waiting after a connection closed")
+		t.Fatalf("callback still waiting behind %d silent connections", silent)
 	}
 	select {
 	case r := <-results:
