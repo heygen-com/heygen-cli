@@ -56,6 +56,11 @@ const accessDeniedCode = "access_denied"
 // browser to hit the redirect URI before giving up.
 const DefaultLoopbackTimeout = 5 * time.Minute
 
+// maxLoopbackConns is how many connections the listener serves at a time.
+// A browser opens a few for one page (the request, an icon, spares); a
+// caller past that number waits for one of them to close.
+const maxLoopbackConns = 8
+
 // LoopbackResult carries the OAuth callback parameters captured by the
 // loopback server. Either Code is populated (success) or Err is
 // populated (IdP error, missing code, timeout, etc.) — never both.
@@ -152,6 +157,15 @@ func startLoopbackServer(
 	lb.server = &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,
+		WriteTimeout:      10 * time.Second,
+	}
+	// One reply per connection: nothing here is worth keeping a socket
+	// open for, and an idle one would hold a place other callers need.
+	lb.server.SetKeepAlivesEnabled(false)
+	listener = &limitListener{
+		Listener: listener,
+		slots:    make(chan struct{}, maxLoopbackConns),
+		closed:   make(chan struct{}),
 	}
 
 	go func() {
@@ -190,6 +204,48 @@ func startLoopbackServer(
 		lb.shutdown()
 	}
 	return lb, results, cancel, nil
+}
+
+// limitListener hands out at most cap(slots) connections at a time. Accept
+// waits for one of them to close before it takes the next, so the number
+// of open sockets stays fixed however many callers connect.
+type limitListener struct {
+	net.Listener
+	slots     chan struct{}
+	closed    chan struct{}
+	closeOnce sync.Once
+}
+
+func (l *limitListener) Accept() (net.Conn, error) {
+	select {
+	case l.slots <- struct{}{}:
+	case <-l.closed:
+		return nil, net.ErrClosed
+	}
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		<-l.slots
+		return nil, err
+	}
+	return &limitConn{Conn: conn, release: func() { <-l.slots }}, nil
+}
+
+func (l *limitListener) Close() error {
+	l.closeOnce.Do(func() { close(l.closed) })
+	return l.Listener.Close()
+}
+
+// limitConn gives its slot back the first time it is closed.
+type limitConn struct {
+	net.Conn
+	once    sync.Once
+	release func()
+}
+
+func (c *limitConn) Close() error {
+	err := c.Conn.Close()
+	c.once.Do(c.release)
+	return err
 }
 
 // deliver sends a result on the channel exactly once, dropping later
