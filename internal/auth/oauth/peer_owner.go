@@ -2,8 +2,10 @@ package oauth
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/netip"
 	"os"
 	"runtime"
@@ -24,6 +26,7 @@ var procNetTCPFiles = []string{"/proc/net/tcp", "/proc/net/tcp6"}
 var (
 	loopbackSelfUID = os.Geteuid
 	loopbackPeerUID = procPeerUID
+	openSocketTable = os.Open
 )
 
 var loopbackV4 = [4]byte{127, 0, 0, 1}
@@ -35,7 +38,7 @@ type peerStatus int
 const (
 	// peerUnreadable: there is no socket table to read here.
 	peerUnreadable peerStatus = iota
-	// peerNotOpen: a table was read and does not show the caller's
+	// peerNotOpen: the tables are there and do not show the caller's
 	// connection as open.
 	peerNotOpen
 	// peerOpen: the caller's connection is open and its owner was read.
@@ -52,10 +55,12 @@ func procPeerUID(remoteAddr string, listenPort int) (uint32, peerStatus) {
 	return lookupPeerUID(remoteAddr, listenPort)
 }
 
-// lookupPeerUID answers peerUnreadable only when no table could be opened.
-// Once one was, anything short of an open row for the caller is
-// peerNotOpen: no row, a row past the scan limit, or a remote address that
-// cannot belong to this listener.
+// lookupPeerUID answers peerUnreadable only when every table is missing or
+// closed to this user, which is how a machine without the tables looks.
+// Anything else short of an open row for the caller is peerNotOpen: no
+// row, a row past the scan limit, a remote address that cannot belong to
+// this listener, or a table that is there but could not be opened this
+// time (no descriptor or memory to spare, an interrupted call).
 func lookupPeerUID(remoteAddr string, listenPort int) (uint32, peerStatus) {
 	peer, err := netip.ParseAddrPort(remoteAddr)
 	if err != nil || peer.Port() == 0 || !peer.Addr().Unmap().Is4() {
@@ -63,8 +68,11 @@ func lookupPeerUID(remoteAddr string, listenPort int) (uint32, peerStatus) {
 	}
 	status := peerUnreadable
 	for _, name := range procNetTCPFiles {
-		f, err := os.Open(name)
+		f, err := openSocketTable(name)
 		if err != nil {
+			if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, fs.ErrPermission) {
+				status = peerNotOpen
+			}
 			continue
 		}
 		status = peerNotOpen

@@ -152,7 +152,11 @@ func startLoopbackServer(
 	lb.server = &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,
+		WriteTimeout:      10 * time.Second,
 	}
+	// One reply per connection: nothing here is worth keeping a socket
+	// open for.
+	lb.server.SetKeepAlivesEnabled(false)
 
 	go func() {
 		// Serve returns ErrServerClosed on graceful shutdown — not an

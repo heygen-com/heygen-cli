@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -368,5 +369,94 @@ func TestStartLoopbackServer_TimerDeliversTimeoutSentinel(t *testing.T) {
 func TestDefaultLoopbackTimeout_Unchanged(t *testing.T) {
 	if DefaultLoopbackTimeout != 5*time.Minute {
 		t.Errorf("DefaultLoopbackTimeout = %v, want 5m", DefaultLoopbackTimeout)
+	}
+}
+
+// listenAddr is the host:port the server listens on.
+func listenAddr(lb *LoopbackServer) string {
+	addr := strings.TrimPrefix(lb.RedirectURI, "http://")
+	return addr[:strings.IndexByte(addr, '/')]
+}
+
+// Connections that are open and send nothing do not keep the callback waiting.
+func TestStartLoopbackServer_SilentConnectionsDoNotDelayCallback(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	lb, results, stop, err := StartLoopbackServer(ctx, "/oauth/callback", "the-state")
+	if err != nil {
+		t.Fatalf("StartLoopbackServer: %v", err)
+	}
+	defer stop()
+
+	const silent = 32
+	held := make([]net.Conn, 0, silent)
+	defer func() {
+		for _, conn := range held {
+			_ = conn.Close()
+		}
+	}()
+	for i := 0; i < silent; i++ {
+		conn, err := net.Dial("tcp", listenAddr(lb)) //nolint:noctx // test client
+		if err != nil {
+			t.Fatalf("dial %d: %v", i, err)
+		}
+		held = append(held, conn)
+	}
+
+	served := make(chan int, 1)
+	go func() {
+		q := url.Values{"code": {"the-code"}, "state": {"the-state"}}
+		resp, err := http.Get(lb.RedirectURI + "?" + q.Encode()) //nolint:noctx // test client
+		if err != nil {
+			served <- 0
+			return
+		}
+		_ = resp.Body.Close()
+		served <- resp.StatusCode
+	}()
+
+	select {
+	case status := <-served:
+		if status != http.StatusOK {
+			t.Fatalf("status = %d, want 200", status)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatalf("callback still waiting behind %d silent connections", silent)
+	}
+	select {
+	case r := <-results:
+		if r.Err != nil || r.Code != "the-code" {
+			t.Errorf("result = %+v, want the code", r)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for result")
+	}
+}
+
+// Every reply ends its connection, also one the callback handler did not write.
+func TestStartLoopbackServer_ClosesConnectionAfterReply(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	lb, _, stop, err := StartLoopbackServer(ctx, "/oauth/callback", "the-state")
+	if err != nil {
+		t.Fatalf("StartLoopbackServer: %v", err)
+	}
+	defer stop()
+
+	conn, err := net.Dial("tcp", listenAddr(lb)) //nolint:noctx // test client
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	if _, err := io.WriteString(conn, "GET /elsewhere HTTP/1.1\r\nHost: "+listenAddr(lb)+"\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	reply, err := io.ReadAll(conn)
+	if err != nil {
+		t.Fatalf("connection still open after the reply: %v", err)
+	}
+	if !strings.HasPrefix(string(reply), "HTTP/1.1 404") {
+		t.Errorf("reply = %q, want a 404", reply)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -330,6 +331,58 @@ func TestLookupPeerUID_Tables(t *testing.T) {
 	for _, addr := range []string{"", "127.0.0.1", "127.0.0.1:http", "127.0.0.1:0", "127.0.0.1:70000", "[::1]:40000"} {
 		if uid, status := lookupPeerUID(addr, 8080); status != peerNotOpen {
 			t.Errorf("remote address %q: got (%d, %v), want not open", addr, uid, status)
+		}
+	}
+}
+
+// Only a table that is missing, or that this user may not read, counts as no table. A table that is there but
+// could not be opened this time reads as not open, unless another table shows the caller's row.
+func TestLookupPeerUID_TableOpenErrors(t *testing.T) {
+	dir := t.TempDir()
+	listed := dir + "/listed"
+	row := procTCPRow("0100007F:9C40", "0100007F:1F90", "1000")
+	if err := os.WriteFile(listed, []byte(procTCPHeader+row), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	failures := map[string]error{
+		"missing":  syscall.ENOENT,
+		"denied":   syscall.EACCES,
+		"refused":  syscall.EPERM,
+		"no-files": syscall.EMFILE,
+		"no-table": syscall.ENFILE,
+		"no-room":  syscall.ENOMEM,
+		"stopped":  syscall.EINTR,
+	}
+	oldOpen, oldFiles := openSocketTable, procNetTCPFiles
+	t.Cleanup(func() { openSocketTable, procNetTCPFiles = oldOpen, oldFiles })
+	openSocketTable = func(name string) (*os.File, error) {
+		if err, ok := failures[name]; ok {
+			return nil, &os.PathError{Op: "open", Path: name, Err: err}
+		}
+		return os.Open(name)
+	}
+
+	cases := []struct {
+		name  string
+		files []string
+		want  peerStatus
+	}{
+		{"both missing", []string{"missing", "missing"}, peerUnreadable},
+		{"both denied", []string{"denied", "refused"}, peerUnreadable},
+		{"missing and denied", []string{"missing", "denied"}, peerUnreadable},
+		{"out of descriptors", []string{"no-files", "no-files"}, peerNotOpen},
+		{"system table full", []string{"no-table", "no-table"}, peerNotOpen},
+		{"out of memory", []string{"no-room", "no-room"}, peerNotOpen},
+		{"interrupted", []string{"stopped", "stopped"}, peerNotOpen},
+		{"failed then missing", []string{"no-files", "missing"}, peerNotOpen},
+		{"denied then failed", []string{"denied", "no-files"}, peerNotOpen},
+		{"failed then listed", []string{"no-files", listed}, peerOpen},
+	}
+	for _, tc := range cases {
+		procNetTCPFiles = tc.files
+		uid, status := lookupPeerUID("127.0.0.1:40000", 8080)
+		if status != tc.want || (status == peerOpen && uid != 1000) {
+			t.Errorf("%s: got (%d, %v), want %v", tc.name, uid, status, tc.want)
 		}
 	}
 }
