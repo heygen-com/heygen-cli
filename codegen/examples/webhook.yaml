@@ -21,3 +21,11 @@
 "GET /v3/webhooks/events":
   - desc: "List events by type"
     cmd: "heygen webhook events list --event-type avatar_video.success"
+"GET /v3/webhooks/deliveries":
+  - desc: "List recent failed delivery attempts"
+    cmd: "heygen webhook deliveries list --outcome failed --limit 20"
+  - desc: "See every attempt to deliver one event"
+    cmd: "heygen webhook deliveries list --event-id <event-id>"
+"POST /v3/webhooks/events/{event_id}/redeliver":
+  - desc: "Send an event to one of its endpoints again"
+    cmd: "heygen webhook events redeliver <event-id> -d '{\"target\":{\"type\":\"endpoint\",\"endpoint_id\":\"<endpoint-id>\"}}'"

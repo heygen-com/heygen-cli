@@ -48,3 +48,8 @@
     cmd: "heygen brand glossaries delete <brand-glossary-id>"
   - desc: "Skip the prompt. Required when stdin is not a terminal, so this is the form a script or agent needs"
     cmd: "heygen brand glossaries delete <brand-glossary-id> --force"
+"POST /v3/brand-kits/{brand_kit_id}/logos":
+  - desc: "Add an uploaded image as the brand kit's primary logo"
+    cmd: "heygen brand kits logos create <brand-kit-id> --asset-id <asset-id>"
+  - desc: "Add a logo and keep the current primary one"
+    cmd: "heygen brand kits logos create <brand-kit-id> --asset-id <asset-id> --set-as-primary=false"

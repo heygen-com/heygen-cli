@@ -149,11 +149,17 @@ func registerGroups(root *cobra.Command, ctx *cmdContext, groups map[string][]*c
 		if short == "" {
 			short = humanizeCommandToken(groupName) + " commands"
 		}
-		groupCmd := newCommandGroup(groupName, short)
+		// A group can share its name with a hand-written command (feedback).
+		// Attach to that command: two root commands with one name would leave
+		// one of them unreachable.
+		groupCmd := findGroup(root, groupName)
+		if groupCmd == nil {
+			groupCmd = newCommandGroup(groupName, short)
+			root.AddCommand(groupCmd)
+		}
 		for _, spec := range groups[groupName] {
 			registerSpecCommand(groupCmd, spec, ctx)
 		}
-		root.AddCommand(groupCmd)
 	}
 }
 

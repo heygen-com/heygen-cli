@@ -36,11 +36,12 @@ func buildCobraCommand(spec *command.Spec, ctx *cmdContext) *cobra.Command {
 	}
 
 	cmd := &cobra.Command{
-		Use:     buildUseLine(spec),
-		Short:   spec.Summary,
-		Long:    description,
-		Example: strings.Join(spec.Examples, "\n"),
-		Hidden:  spec.IsHidden(),
+		Use:         buildUseLine(spec),
+		Short:       spec.Summary,
+		Long:        description,
+		Example:     strings.Join(spec.Examples, "\n"),
+		Hidden:      spec.IsHidden(),
+		Annotations: map[string]string{"skipAuth": "false"},
 		Args: func(cmd *cobra.Command, args []string) error {
 			if isSchemaRequest(cmd) {
 				return nil

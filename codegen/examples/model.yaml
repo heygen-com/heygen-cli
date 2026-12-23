@@ -42,3 +42,6 @@
 "GET /v3/models/videos/{video_id}":
   - desc: "Poll an Instant Video until completed, failed, or cancelled"
     cmd: "heygen model videos get <video-id>"
+"GET /v3/models/audio/voices/languages":
+  - desc: "List the languages and locales of the public voices"
+    cmd: "heygen model audio voices languages list"

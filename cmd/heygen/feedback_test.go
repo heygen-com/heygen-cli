@@ -2,8 +2,11 @@ package main
 
 import (
 	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/heygen-com/heygen-cli/internal/command"
 )
 
 // assertUsageEnvelope checks stderr carries the canonical error envelope with
@@ -69,6 +72,40 @@ func TestFeedback_CommentTooLong(t *testing.T) {
 		t.Fatalf("exit = %d, want 2 (stdout: %s)", res.ExitCode, res.Stdout)
 	}
 	assertUsageEnvelope(t, res.Stderr)
+}
+
+// The API has a feedback group too. Both must work under the one name: the CLI
+// rating without credentials, the API command with them.
+func TestFeedback_SharesNameWithGeneratedGroup(t *testing.T) {
+	var gotKey string
+	srv := setupTestServer(t, map[string]testHandler{
+		"POST /v3/feedback": {
+			StatusCode: http.StatusOK,
+			Body:       `{"data":{"id":"f1"}}`,
+			ValidateRequest: func(t *testing.T, r *http.Request) {
+				gotKey = r.Header.Get("X-Api-Key")
+			},
+		},
+	})
+	defer srv.Close()
+	groups := map[string][]*command.Spec{"feedback": {{
+		Group: "feedback", Name: "create", Method: http.MethodPost,
+		Endpoint: "/v3/feedback", BodyEncoding: "json",
+	}}}
+
+	rated := runGeneratedRootCommand(t, srv.URL, "", groups, "feedback", "--rating", "5")
+	if rated.ExitCode != 0 {
+		t.Errorf("feedback --rating: exit = %d, want 0 (stderr: %s)", rated.ExitCode, rated.Stderr)
+	}
+
+	created := runGeneratedRootCommand(t, srv.URL, "test-key", groups,
+		"feedback", "create", "-d", `{"resource_type":"video","resource_id":"v1","rating":"positive"}`)
+	if created.ExitCode != 0 {
+		t.Fatalf("feedback create: exit = %d, want 0 (stderr: %s)", created.ExitCode, created.Stderr)
+	}
+	if gotKey != "test-key" {
+		t.Errorf("X-Api-Key = %q, want %q", gotKey, "test-key")
+	}
 }
 
 func TestFeedback_CommentAtCap(t *testing.T) {
