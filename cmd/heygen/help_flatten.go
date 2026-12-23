@@ -188,8 +188,9 @@ func hideEmptyGroups(cmd *cobra.Command) {
 	}
 	// A command with subcommands but no visible ones is an empty group (e.g. its only leaf is
 	// hidden). Hide it. Leaves have no subcommands, so they're unaffected; intermediate
-	// groups carry a help-showing RunE, so we must not gate on Runnable().
-	if cmd.HasSubCommands() && len(visibleChildren(cmd)) == 0 {
+	// groups carry a help-showing RunE, so we must not gate on Runnable(). A command with flags of
+	// its own (`feedback --rating`) does something without a subcommand, so it stays listed.
+	if cmd.HasSubCommands() && len(visibleChildren(cmd)) == 0 && !cmd.LocalNonPersistentFlags().HasFlags() {
 		cmd.Hidden = true
 	}
 }

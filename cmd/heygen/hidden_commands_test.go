@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/heygen-com/heygen-cli/internal/command"
@@ -72,5 +73,17 @@ func TestHideEmptyGroups(t *testing.T) {
 	}
 	if !list.Hidden || list.RunE == nil {
 		t.Error("hidden leaf should remain hidden and runnable")
+	}
+}
+
+// feedback works without a subcommand, so hiding the API command attached to it must not take
+// `feedback --rating` out of the help listing.
+func TestHideEmptyGroups_KeepsCommandWithOwnFlags(t *testing.T) {
+	groups := map[string][]*command.Spec{"feedback": {{
+		Group: "feedback", Name: "create", Method: "POST", Endpoint: "/v3/feedback", Deprecated: true,
+	}}}
+	res := runGeneratedRootCommand(t, "http://example.test", "", groups, "--help")
+	if !strings.Contains(res.Stdout, "Send anonymous feedback about the CLI") {
+		t.Errorf("feedback is missing from the root help:\n%s", res.Stdout)
 	}
 }
