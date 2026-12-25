@@ -28,15 +28,16 @@ type cmdContext struct {
 	version        string
 }
 
-// skipAuth checks whether the command (or any parent) is annotated to
-// bypass credential resolution. Used by auth and config commands.
+// skipAuth checks whether the command (or its nearest annotated parent)
+// bypasses credential resolution. Used by auth and config commands. Generated
+// commands are annotated "false", since they always call the API.
 func skipAuth(cmd *cobra.Command) bool {
 	if isSchemaRequest(cmd) {
 		return true
 	}
 	for c := cmd; c != nil; c = c.Parent() {
-		if c.Annotations != nil && c.Annotations["skipAuth"] == "true" {
-			return true
+		if value, ok := c.Annotations["skipAuth"]; ok {
+			return value == "true"
 		}
 	}
 	return false

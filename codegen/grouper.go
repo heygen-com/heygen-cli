@@ -425,8 +425,8 @@ func buildSpec(
 	spec := &command.Spec{
 		Group:          groupName,
 		Name:           deriveCommandName(path, method, subGroups, remaining, op),
-		Summary:        op.Summary,
-		Description:    op.Description,
+		Summary:        launchedText(op.Summary),
+		Description:    launchedText(op.Description),
 		Endpoint:       path,
 		Method:         method,
 		Args:           args,
@@ -517,7 +517,7 @@ func buildSpec(
 			flag := command.FlagSpec{
 				Name:       strcase.ToKebab(name),
 				Type:       schemaToFlagType(propRef),
-				Help:       prop.Description,
+				Help:       launchedText(prop.Description),
 				Required:   required[name],
 				Enum:       schemaEnum(prop),
 				Min:        floatToIntPtr(prop.Min),
@@ -797,7 +797,7 @@ func isComplexField(s *openapi3.Schema) bool {
 
 func formatEnum(vals []any) []string {
 	result := make([]string, 0, len(vals))
-	for _, v := range vals {
+	for _, v := range launchedValues(vals) {
 		result = append(result, fmt.Sprintf("%v", v))
 	}
 	return result
@@ -872,7 +872,7 @@ func isComplexType(s *openapi3.Schema) bool {
 // paramHelp returns a parameter's help text with its spec example appended,
 // unless the description already quotes it.
 func paramHelp(param *openapi3.Parameter) string {
-	help := param.Description
+	help := launchedText(param.Description)
 	example, ok := param.Example.(string)
 	if !ok || example == "" || strings.Contains(help, example) {
 		return help

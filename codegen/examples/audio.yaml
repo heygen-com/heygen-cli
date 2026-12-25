@@ -5,3 +5,11 @@
     cmd: "heygen audio sounds list --query 'tense cinematic riser' --min-score 0.8 --limit 5"
   - desc: "Fetch the next page using the cursor from a prior response"
     cmd: "heygen audio sounds list --query 'calm ambient piano' --token <next_token>"
+"POST /v3/audio/music":
+  - desc: "Generate a music track. The command waits for the finished track, which can take several minutes"
+    cmd: "heygen audio music create --idempotency-key <unique-key> -d '{\"model\":\"lyria-4\",\"prompt\":\"Warm acoustic guitar for a product walkthrough\",\"duration_seconds\":60,\"instrumental\":true}'"
+  - desc: "See every model and its request fields"
+    cmd: "heygen audio music create --request-schema"
+"GET /v3/audio/music/{music_id}":
+  - desc: "Read an earlier music generation"
+    cmd: "heygen audio music get <music-id>"

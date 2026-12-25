@@ -1,0 +1,10 @@
+"POST /v3/video-generations":
+  - desc: "Generate a video and wait for it"
+    cmd: "heygen video-generation create --idempotency-key <unique-key> -d '{\"model\":\"seedance-2.5\",\"prompt\":\"Waves rolling onto a quiet beach at dawn\",\"duration\":5,\"resolution\":\"720p\"}' --wait"
+  - desc: "Start from a still image"
+    cmd: "heygen video-generation create --idempotency-key <unique-key> -d '{\"model\":\"seedance-2.5\",\"prompt\":\"The camera moves slowly closer\",\"duration\":5,\"first_frame\":{\"type\":\"asset_id\",\"asset_id\":\"<asset-id>\"}}' --wait"
+  - desc: "See every model and its request fields"
+    cmd: "heygen video-generation create --request-schema"
+"GET /v3/video-generations/{generation_id}":
+  - desc: "Check a generation and get its video URL"
+    cmd: "heygen video-generation get <generation-id>"

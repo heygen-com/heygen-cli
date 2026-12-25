@@ -1,0 +1,5 @@
+"POST /v3/feedback":
+  - desc: "Send feedback on one video. For feedback about the CLI itself, use 'heygen feedback --rating'"
+    cmd: "heygen feedback create -d '{\"resource_type\":\"video\",\"resource_id\":\"<video-id>\",\"rating\":\"negative\",\"comment\":\"The voice drops out at 0:12\"}'"
+  - desc: "See every kind of result you can send feedback on"
+    cmd: "heygen feedback create --request-schema"

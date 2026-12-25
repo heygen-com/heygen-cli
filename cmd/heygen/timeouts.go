@@ -26,7 +26,17 @@ const (
 	// timeoutUpload covers multipart uploads, bounded by file size and client
 	// bandwidth. Matches the dedicated video-download client budget.
 	timeoutUpload = 10 * time.Minute
+	// timeoutGenerate covers creates that hold the request open until the media
+	// is ready: images can take 5 minutes and music about 8.
+	timeoutGenerate = 10 * time.Minute
 )
+
+// generateEndpoints are the creates that answer with the finished media instead
+// of a job to poll. The spec has no signal for this, so they are listed here.
+var generateEndpoints = map[string]bool{
+	"/v3/images":      true,
+	"/v3/audio/music": true,
+}
 
 // timeoutForSpec picks the per-request HTTP timeout for a generated command by
 // operation class, keyed on the spec's HTTP method and body encoding — signals
@@ -41,6 +51,9 @@ func timeoutForSpec(spec *command.Spec) time.Duration {
 	}
 	if spec.Method == http.MethodGet {
 		return timeoutRead
+	}
+	if spec.Method == http.MethodPost && generateEndpoints[spec.Endpoint] {
+		return timeoutGenerate
 	}
 	// Every non-GET, non-upload call is a write (create / update / delete).
 	// Creates in particular are slow-synchronous or async-submit server-side.

@@ -1,0 +1,6 @@
+"POST /v3/video-upscales":
+  - desc: "Upscale an uploaded video to 4k. Upload the file first; URLs are not accepted. Needs an account sign-in (heygen auth login --oauth), not an API key"
+    cmd: "heygen video-upscale create --resolution 4k -d '{\"video\":{\"type\":\"asset_id\",\"asset_id\":\"<asset-id>\"}}'"
+"GET /v3/video-upscales/{video_upscale_id}":
+  - desc: "Check an upscale job and get the finished video"
+    cmd: "heygen video-upscale get <video-upscale-id>"

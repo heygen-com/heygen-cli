@@ -52,3 +52,11 @@
     cmd: "heygen asset statuses list --asset-ids <asset-id-1>,<asset-id-2>"
   - desc: "Expand batches into their member asset statuses"
     cmd: "heygen asset statuses list --batch-ids <batch-id-1>,<batch-id-2>"
+"POST /v3/assets/deep-search":
+  - desc: "Start a deep search for images, video clips and icons that fit a description"
+    cmd: "heygen asset deep-search create --query 'a pepperoni pizza on a wooden table' --idempotency-key <unique-key>"
+  - desc: "Search for a vertical frame and return at most 3 files"
+    cmd: "heygen asset deep-search create --query 'city street at night in the rain' --orientation portrait --count 3 --idempotency-key <unique-key>"
+"GET /v3/assets/deep-search/{job_id}":
+  - desc: "Check a deep search and get the files it found"
+    cmd: "heygen asset deep-search get <job-id>"
