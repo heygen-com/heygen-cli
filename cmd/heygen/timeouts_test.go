@@ -18,6 +18,8 @@ func TestTimeoutForSpec(t *testing.T) {
 		{"multipart upload -> upload budget", &command.Spec{Method: http.MethodPost, BodyEncoding: "multipart"}, timeoutUpload},
 		{"GET read -> read budget", &command.Spec{Method: http.MethodGet}, timeoutRead},
 		{"POST write -> write budget", &command.Spec{Method: http.MethodPost, BodyEncoding: "json"}, timeoutWrite},
+		{"image create -> generate budget", &command.Spec{Method: http.MethodPost, Endpoint: "/v3/images", BodyEncoding: "json"}, timeoutGenerate},
+		{"music create -> generate budget", &command.Spec{Method: http.MethodPost, Endpoint: "/v3/audio/music", BodyEncoding: "json"}, timeoutGenerate},
 		{"DELETE write -> write budget", &command.Spec{Method: http.MethodDelete}, timeoutWrite},
 	}
 	for _, tt := range tests {
@@ -26,6 +28,22 @@ func TestTimeoutForSpec(t *testing.T) {
 				t.Errorf("timeoutForSpec = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+// The creates that wait for finished media must keep the long budget, so a
+// renamed path fails here instead of dropping back to the ordinary write budget.
+func TestTimeoutForSpec_GeneratedMediaCreates(t *testing.T) {
+	waitsForMedia := map[string]bool{"image/create": true, "audio/music create": true}
+	for _, specs := range gen.Groups {
+		for _, spec := range specs {
+			if !waitsForMedia[spec.Group+"/"+spec.Name] {
+				continue
+			}
+			if got := timeoutForSpec(spec); got != timeoutGenerate {
+				t.Errorf("%s %s: timeout = %v, want %v", spec.Group, spec.Name, got, timeoutGenerate)
+			}
+		}
 	}
 }
 

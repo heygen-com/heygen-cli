@@ -43,4 +43,12 @@ var pollConfigs = map[string]*command.PollConfig{
 		IDField:        "data.lipsync_id",
 		HintCommand:    "lipsync get",
 	},
+	"video-generation/create": {
+		StatusEndpoint: "/v3/video-generations/{generation_id}",
+		StatusField:    "data.status",
+		TerminalOK:     []string{"completed"},
+		TerminalFail:   []string{"failed"},
+		IDField:        "data.id",
+		HintCommand:    "video-generation get",
+	},
 }

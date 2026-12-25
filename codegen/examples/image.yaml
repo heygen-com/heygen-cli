@@ -1,0 +1,10 @@
+"POST /v3/images":
+  - desc: "Generate an image. The command waits for the finished image, which can take a few minutes"
+    cmd: "heygen image create --idempotency-key <unique-key> -d '{\"model\":\"nano-banana-3\",\"prompt\":\"A red kite over a stone lighthouse\",\"aspect_ratio\":\"16:9\"}'"
+  - desc: "Edit an image you already have"
+    cmd: "heygen image create --idempotency-key <unique-key> -d '{\"model\":\"nano-banana-3\",\"prompt\":\"Make the sky a warm sunset\",\"reference_images\":[{\"type\":\"asset_id\",\"asset_id\":\"<asset-id>\"}]}'"
+  - desc: "See every model and its request fields"
+    cmd: "heygen image create --request-schema"
+"GET /v3/images/{generation_id}":
+  - desc: "Read an earlier image generation"
+    cmd: "heygen image get <generation-id>"
