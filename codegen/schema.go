@@ -122,11 +122,11 @@ func applySchemaMetadata(out map[string]any, schema *openapi3.Schema) {
 		return
 	}
 
-	if schema.Description != "" {
-		out["description"] = schema.Description
+	if description := launchedText(schema.Description); description != "" {
+		out["description"] = description
 	}
-	if len(schema.Enum) > 0 {
-		out["enum"] = append([]any{}, schema.Enum...)
+	if values := launchedValues(schema.Enum); len(values) > 0 {
+		out["enum"] = values
 	}
 	if schema.Default != nil {
 		out["default"] = schema.Default
