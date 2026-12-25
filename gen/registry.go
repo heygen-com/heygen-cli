@@ -20,6 +20,8 @@ var Groups = map[string][]*command.Spec{
 		AssetCompleteBatchesCreate,
 		AssetCompleteCreate,
 		AssetCreate,
+		AssetDeepSearchCreate,
+		AssetDeepSearchGet,
 		AssetDelete,
 		AssetDirectUploadsBatchesCreate,
 		AssetDirectUploadsCreate,
@@ -32,6 +34,8 @@ var Groups = map[string][]*command.Spec{
 		AssetStatusesList,
 	},
 	"audio": {
+		AudioMusicCreate,
+		AudioMusicGet,
 		AudioSoundsList,
 	},
 	"avatar": {
@@ -64,7 +68,11 @@ var Groups = map[string][]*command.Spec{
 		BrandKitsDelete,
 		BrandKitsGet,
 		BrandKitsList,
+		BrandKitsLogosCreate,
 		BrandKitsUpdate,
+	},
+	"feedback": {
+		FeedbackCreate,
 	},
 	"filler-word-removal": {
 		FillerWordRemovalCreate,
@@ -73,6 +81,10 @@ var Groups = map[string][]*command.Spec{
 	"folder": {
 		FolderCreate,
 		FolderGet,
+	},
+	"image": {
+		ImageCreate,
+		ImageGet,
 	},
 	"lipsync": {
 		LipsyncBatchesCreate,
@@ -90,6 +102,7 @@ var Groups = map[string][]*command.Spec{
 		ModelAudioVoicesCreate,
 		ModelAudioVoicesDelete,
 		ModelAudioVoicesGet,
+		ModelAudioVoicesLanguagesList,
 		ModelAudioVoicesList,
 		ModelImagesCreate,
 		ModelImagesGet,
@@ -129,6 +142,10 @@ var Groups = map[string][]*command.Spec{
 		VideoAgentStylesList,
 		VideoAgentVideosList,
 	},
+	"video-generation": {
+		VideoGenerationCreate,
+		VideoGenerationGet,
+	},
 	"video-translate": {
 		VideoTranslateBatchesCreate,
 		VideoTranslateBatchesGet,
@@ -147,6 +164,10 @@ var Groups = map[string][]*command.Spec{
 		VideoTranslateStatusesList,
 		VideoTranslateUpdate,
 	},
+	"video-upscale": {
+		VideoUpscaleCreate,
+		VideoUpscaleGet,
+	},
 	"voice": {
 		VoiceCloneCreate,
 		VoiceCreate,
@@ -156,6 +177,7 @@ var Groups = map[string][]*command.Spec{
 		VoiceSpeechCreate,
 	},
 	"webhook": {
+		WebhookDeliveriesList,
 		WebhookEndpointsCreate,
 		WebhookEndpointsDelete,
 		WebhookEndpointsList,
@@ -163,6 +185,7 @@ var Groups = map[string][]*command.Spec{
 		WebhookEndpointsUpdate,
 		WebhookEventTypesList,
 		WebhookEventsList,
+		WebhookEventsRedeliver,
 	},
 }
 
@@ -173,6 +196,7 @@ var GroupDescriptions = map[string]string{
 	"audio":           "Search the background-music and sound-effects catalog",
 	"avatar":          "List and manage avatars and looks",
 	"brand":           "Brand-related resources — brand kits (colors, fonts, logos) and brand glossaries (custom term translations)",
+	"feedback":        "Tell HeyGen how a generated result turned out, from an agent or on behalf of your own users",
 	"folder":          "Create folders to organize videos and translations in the workspace, and look up any folder, Assets library folders included, by id",
 	"lipsync":         "Dub or replace audio on existing videos",
 	"template":        "Generate videos from reusable templates by replacing their variables",
@@ -180,5 +204,6 @@ var GroupDescriptions = map[string]string{
 	"video":           "Create, list, retrieve, and delete videos",
 	"video-agent":     "Create videos from text prompts using AI",
 	"video-translate": "Translate videos into other languages",
+	"voice":           "Create speech audio and manage voices",
 	"webhook":         "Create, list, and manage webhook endpoints and events",
 }
